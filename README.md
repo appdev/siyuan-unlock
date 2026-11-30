@@ -231,6 +231,8 @@ chown -R 1001:1002 /siyuan/workspace
 
 [GitHub](https://github.com/appdev/siyuan-unlock/releases)
 
+本项目提供鸿蒙相关源码和构建配置，不提供技术支持，暂不发布 HAP 安装包。
+
 ## Docker 部署
 
 #### 概述

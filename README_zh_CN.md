@@ -257,6 +257,8 @@ chown -R 1001:1002 /siyuan/workspace
 
 ## 🛠️ 开发指南
 
+本项目提供鸿蒙相关源码和构建配置，不提供技术支持，暂不发布 HAP 安装包。
+
 见：[开发指南](https://github.com/siyuan-note/siyuan/blob/master/.github/CONTRIBUTING_zh_CN.md)。
 
 ## ❓ 常见问题和解答
