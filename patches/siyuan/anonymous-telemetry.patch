@@ -1,0 +1,235 @@
+diff --git a/app/src/types/api/index.d.ts b/app/src/types/api/index.d.ts
+index 156e290..b0bf1d7 100644
+--- a/app/src/types/api/index.d.ts
++++ b/app/src/types/api/index.d.ts
+@@ -1828,7 +1828,7 @@ export type PatchSettingRequestInput = { "ai"?: SettingAIInput | null; "appearan
+ 
+ export type PatchSyncSettingInput = { "assetDownloadMode"?: number | null; "cloudName"?: string | null; "enabled"?: boolean | null; "generateConflictDoc"?: boolean | null; "interval"?: number | null; "lan"?: SyncLANRequestInput | null; "local"?: SyncLocalInput | null; "mode"?: number | null; "perception"?: boolean | null; "s3"?: SyncS3Input | null; "webdav"?: SyncWebDAVInput | null; };
+ 
+-export type PatchSystemSettingInput = { "autoLaunch2"?: number | null; "encryptedNotebookFollowSystemLock"?: boolean | null; "lockScreenMode"?: number | null; "networkProxy"?: NetworkProxyInput | null; "networkServe"?: boolean | null; "networkServeTLS"?: boolean | null; "settingsWindow"?: boolean | null; };
++export type PatchSystemSettingInput = { "autoLaunch2"?: number | null; "encryptedNotebookFollowSystemLock"?: boolean | null; "lockScreenMode"?: number | null; "networkProxy"?: NetworkProxyInput | null; "networkServe"?: boolean | null; "networkServeTLS"?: boolean | null; "settingsWindow"?: boolean | null; "telemetryDisabled"?: boolean | null; };
+ 
+ export type PerformSyncRequestInput = { "cloudID"?: string; "localID"?: string; "mobileSwitch"?: boolean | null; "source"?: string; "upload"?: boolean; };
+ 
+@@ -2668,7 +2668,7 @@ export type SystemStat = { "assetsSize": number; "blockCount": number; "cAssetsS
+ 
+ export type SystemSync = { "assetDownloadMode": number; "cloudName": string; "configured": boolean; "enabled": boolean; "generateConflictDoc": boolean; "interval": number; "lan": SystemLANSync | null; "lastResult": number; "local": SystemLocal | null; "mode": number; "perception": boolean; "provider": number; "s3": SystemS3 | null; "stat": string; "synced": number; "webdav": SystemWebDAV | null; };
+ 
+-export type SystemSystem = { "appDir": string; "autoLaunch2": number; "confDir": string; "container": string; "dataDir": string; "disabledFeatures": Array<string> | null; "downloadInstallPkg": boolean; "encryptedNotebookFollowSystemLock": boolean; "homeDir": string; "id": string; "isMicrosoftStore": boolean; "kernelVersion": string; "lockScreenMode": number; "microsoftDefenderExcluded": boolean; "name": string; "networkProxy": SystemNetworkProxy | null; "networkServe": boolean; "networkServeTLS": boolean; "os": string; "osPlatform": string; "safeMode": boolean; "settingsWindow": boolean; "updateChannel"?: string; "workspaceDir": string; };
++export type SystemSystem = { "appDir": string; "autoLaunch2": number; "confDir": string; "container": string; "dataDir": string; "disabledFeatures": Array<string> | null; "downloadInstallPkg": boolean; "encryptedNotebookFollowSystemLock": boolean; "homeDir": string; "id": string; "isMicrosoftStore": boolean; "kernelVersion": string; "lockScreenMode": number; "microsoftDefenderExcluded": boolean; "name": string; "networkProxy": SystemNetworkProxy | null; "networkServe": boolean; "networkServeTLS": boolean; "os": string; "osPlatform": string; "safeMode": boolean; "settingsWindow": boolean; "telemetryDisabled": boolean; "updateChannel"?: string; "workspaceDir": string; };
+ 
+ export type SystemTag = { "sort": number; };
+ 
+diff --git a/app/src/types/config.d.ts b/app/src/types/config.d.ts
+index df7442a..e9f0cc5 100644
+--- a/app/src/types/config.d.ts
++++ b/app/src/types/config.d.ts
+@@ -2120,6 +2120,8 @@ declare namespace Config {
+      * System related information
+      */
+     export interface ISystem {
++        /** Disable anonymous installation and successful cloud sync statistics. */
++        telemetryDisabled: boolean;
+         /**
+          * The absolute path of the `resources` directory under the SiYuan installation directory
+          */
+diff --git a/kernel/api/usage_telemetry_test.go b/kernel/api/usage_telemetry_test.go
+new file mode 100644
+index 0000000..3981966
+--- /dev/null
++++ b/kernel/api/usage_telemetry_test.go
+@@ -0,0 +1,35 @@
++package api
++
++import (
++	"testing"
++
++	"github.com/siyuan-note/siyuan/kernel/conf"
++	"github.com/siyuan-note/siyuan/kernel/model"
++	"github.com/siyuan-note/siyuan/kernel/util"
++)
++
++func TestAnonymousTelemetrySetting(t *testing.T) {
++	previousConf, previousReadOnly := model.Conf, util.ReadOnly
++	t.Cleanup(func() { model.Conf, util.ReadOnly = previousConf, previousReadOnly })
++	model.Conf = model.NewAppConf()
++	model.Conf.System.Store(conf.NewSystem())
++	util.ReadOnly = true
++	for _, body := range []string{`{"system":{"telemetryDisabled":true}}`, `{"system":{"telemetryDisabled":false}}`} {
++		code, message, _ := settingContractRequest(t, "patch", patchSetting, body)
++		if code != 0 {
++			t.Fatalf("setting rejected: %d %s", code, message)
++		}
++		want := body == `{"system":{"telemetryDisabled":true}}`
++		if model.Conf.LoadSystem().TelemetryDisabled != want {
++			t.Fatal("setting did not reach runtime snapshot")
++		}
++		projected, err := systemConfPayload(model.Conf)
++		if err != nil || projected.System.TelemetryDisabled != want {
++			t.Fatal("setting missing from API response", err)
++		}
++	}
++	code, _, _ := settingContractRequest(t, "patch", patchSetting, `{"system":{"telemetryDisabled":"invalid"}}`)
++	if code == 0 || model.Conf.LoadSystem().TelemetryDisabled {
++		t.Fatal("invalid setting accepted")
++	}
++}
+diff --git a/kernel/apicontract/schema.json b/kernel/apicontract/schema.json
+index 6883d0f..981a8b3 100644
+--- a/kernel/apicontract/schema.json
++++ b/kernel/apicontract/schema.json
+@@ -39213,6 +39213,16 @@
+               "type": "null"
+             }
+           ]
++        },
++        "telemetryDisabled": {
++          "anyOf": [
++            {
++              "type": "boolean"
++            },
++            {
++              "type": "null"
++            }
++          ]
+         }
+       },
+       "additionalProperties": false
+@@ -58819,6 +58829,9 @@
+         "settingsWindow": {
+           "type": "boolean"
+         },
++        "telemetryDisabled": {
++          "type": "boolean"
++        },
+         "updateChannel": {
+           "type": "string"
+         },
+@@ -58849,6 +58862,7 @@
+         "osPlatform",
+         "safeMode",
+         "settingsWindow",
++        "telemetryDisabled",
+         "workspaceDir"
+       ],
+       "additionalProperties": false
+diff --git a/kernel/apicontract/setting_patch.go b/kernel/apicontract/setting_patch.go
+index 48c94c2..90b7175 100644
+--- a/kernel/apicontract/setting_patch.go
++++ b/kernel/apicontract/setting_patch.go
+@@ -110,6 +110,7 @@ func init() {
+ 
+ // PatchSystemSetting 仅允许写用户偏好，宿主信息、访问凭据和全局更新通道保留专用接口。
+ type PatchSystemSetting struct {
++	TelemetryDisabled                 *bool         `json:"telemetryDisabled" api:"optional"`
+ 	AutoLaunch2                       *int          `json:"autoLaunch2" api:"optional"`
+ 	LockScreenMode                    *int          `json:"lockScreenMode" api:"optional"`
+ 	NetworkServe                      *bool         `json:"networkServe" api:"optional"`
+diff --git a/kernel/apicontract/system_conf.go b/kernel/apicontract/system_conf.go
+index a6daa58..c3f0543 100644
+--- a/kernel/apicontract/system_conf.go
++++ b/kernel/apicontract/system_conf.go
+@@ -116,6 +116,7 @@ type SystemOIDCClaimRule struct {
+ }
+ 
+ type SystemSystem struct {
++	TelemetryDisabled                 bool                `json:"telemetryDisabled" api:"optional,nullable"`
+ 	ID                                string              `json:"id" api:"optional,nullable"`
+ 	Name                              string              `json:"name" api:"optional,nullable"`
+ 	KernelVersion                     string              `json:"kernelVersion" api:"optional,nullable"`
+diff --git a/kernel/conf/system.go b/kernel/conf/system.go
+index 85b0630..806366e 100644
+--- a/kernel/conf/system.go
++++ b/kernel/conf/system.go
+@@ -5,13 +5,14 @@
+ package conf
+ 
+ type System struct {
+-	ID               string `json:"id"`
+-	Name             string `json:"name"`
+-	KernelVersion    string `json:"kernelVersion"`
+-	OS               string `json:"os"`
+-	OSPlatform       string `json:"osPlatform"`
+-	Container        string `json:"container"` // docker, android, ios, harmony, std
+-	IsMicrosoftStore bool   `json:"isMicrosoftStore"`
++	TelemetryDisabled bool   `json:"telemetryDisabled"`
++	ID                string `json:"id"`
++	Name              string `json:"name"`
++	KernelVersion     string `json:"kernelVersion"`
++	OS                string `json:"os"`
++	OSPlatform        string `json:"osPlatform"`
++	Container         string `json:"container"` // docker, android, ios, harmony, std
++	IsMicrosoftStore  bool   `json:"isMicrosoftStore"`
+ 
+ 	HomeDir      string `json:"homeDir"`
+ 	WorkspaceDir string `json:"workspaceDir"`
+diff --git a/kernel/model/conf.go b/kernel/model/conf.go
+index 1f8358c..8c374b7 100644
+--- a/kernel/model/conf.go
++++ b/kernel/model/conf.go
+@@ -577,6 +577,7 @@ func InitConf() {
+ 	}
+ 
+ 	util.SetNetworkProxy(Conf.System.Load().NetworkProxy.String(), Conf.System.Load().NetworkProxy.IsSystem())
++	initUsageTelemetry()
+ 
+ 	go util.InitPandoc(Conf.Export.Load().PandocBin)
+ 	go util.InitTesseract()
+diff --git a/kernel/model/sync.go b/kernel/model/sync.go
+index 9f0aa85..b00362e 100644
+--- a/kernel/model/sync.go
++++ b/kernel/model/sync.go
+@@ -44,6 +44,9 @@ func publishSyncResult(code int, syncErr error) {
+ 		}
+ 	})
+ 	util.BroadcastByType("main", "syncing", code, snapshot.Stat, nil)
++	if code == 1 && syncErr == nil {
++		trackCloudSyncUsage(snapshot.Provider)
++	}
+ }
+ 
+ func SyncDataDownload(decisions ...SyncSourceDecision) (err error) {
+diff --git a/kernel/model/usage_telemetry.go b/kernel/model/usage_telemetry.go
+new file mode 100644
+index 0000000..cf912a8
+--- /dev/null
++++ b/kernel/model/usage_telemetry.go
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++package model
++
++import (
++	"path/filepath"
++	"runtime"
++	"sync/atomic"
++
++	"github.com/siyuan-note/siyuan/kernel/conf"
++	"github.com/siyuan-note/siyuan/kernel/telemetry"
++	"github.com/siyuan-note/siyuan/kernel/util"
++)
++
++var usageTelemetry atomic.Pointer[telemetry.Client]
++
++func initUsageTelemetry() {
++	client := telemetry.New(telemetry.AppID,
++		filepath.Join(util.HomeDir, ".config", "siyuan", "telemetry.id"),
++		func() bool { return !Conf.LoadSystem().TelemetryDisabled },
++		util.Ver, runtime.GOOS, util.Container)
++	usageTelemetry.Store(client)
++	client.Track("app.launched", "")
++}
++
++func trackCloudSyncUsage(provider int) {
++	name := ""
++	switch provider {
++	case conf.ProviderSiYuan:
++		name = "siyuan"
++	case conf.ProviderQingYu:
++		name = "qingyu"
++	case conf.ProviderS3:
++		name = "s3"
++	case conf.ProviderWebDAV:
++		name = "webdav"
++	}
++	usageTelemetry.Load().Track("feature.sync.completed", name)
++}

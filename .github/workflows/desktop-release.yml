@@ -215,6 +215,13 @@ jobs:
         working-directory: ${{ github.workspace }}/siyuan-note
         run: bash scripts/apply-qingyu-storage.sh siyuan
 
+      - name: Apply anonymous usage statistics
+        shell: bash
+        working-directory: ${{ github.workspace }}/siyuan-note
+        env:
+          VITE_TELEMETRYDECK_APP_ID: ${{ secrets.VITE_TELEMETRYDECK_APP_ID }}
+        run: bash scripts/apply-telemetry.sh siyuan --release
+
       - name: Verify account-free sync
         shell: bash
         working-directory: ${{ github.workspace }}/siyuan-note
