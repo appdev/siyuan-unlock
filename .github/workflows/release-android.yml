@@ -9,10 +9,23 @@ on:
       packageManager:
         description: "pnpm@x.x.x"
         required: true
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      packageManager:
+        required: true
+        type: string
+      test_variant:
+        required: true
+        type: string
 
 jobs:
   build:
     runs-on: ${{ matrix.config.os }}
+    env:
+      TEST_VARIANT: ${{ inputs.test_variant }}
     strategy:
       matrix:
         config:
@@ -35,11 +48,13 @@ jobs:
           path: siyuan-note
 
       - name: clone origin and apply patches
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           mkdir -p ${{ github.workspace }}/go
           cd ${{ github.workspace }}/siyuan-note/
 
-          git clone --branch ${{ github.event.inputs.version }} --depth=1 https://github.com/siyuan-note/siyuan.git
+          git clone --branch "$VERSION" --depth=1 https://github.com/siyuan-note/siyuan.git
           cd siyuan
 
           git apply ${{ github.workspace }}/siyuan-note/patches/siyuan/disable-update.patch
@@ -51,7 +66,7 @@ jobs:
 
           cd ..
 
-          git clone --branch ${{ github.event.inputs.version }} --depth=1 https://github.com/siyuan-note/siyuan-android.git
+          git clone --branch "$VERSION" --depth=1 https://github.com/siyuan-note/siyuan-android.git
           cd siyuan-android
 
           git apply --ignore-whitespace --verbose ${{ github.workspace }}/siyuan-note/patches/siyuan-android/debug-build.patch
@@ -73,7 +88,9 @@ jobs:
           node-version: 24
 
       - name: Install Node pnpm
-        run: npm install -g ${{ github.event.inputs.packageManager }}
+        env:
+          PACKAGE_MANAGER: ${{ inputs.packageManager }}
+        run: npm install -g -- "$PACKAGE_MANAGER"
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan/app
 
       - name: Apply QingYu v2 storage
@@ -140,23 +157,26 @@ jobs:
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan-android
         run: |
           chmod 777 ./gradlew
-          ./gradlew :app:assembleGoogleplayRelease :app:assembleAppdevRelease
+          case "$TEST_VARIANT" in
+            qingyu) ./gradlew :app:assembleAppdevRelease ;;
+            telemetry) ./gradlew :app:assembleGoogleplayRelease ;;
+            '') ./gradlew :app:assembleGoogleplayRelease :app:assembleAppdevRelease ;;
+            *) exit 1 ;;
+          esac
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
       - name: Verify Android package IDs and shortcuts
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan-android
         run: |
-          original_apk=$(find app/build/outputs/apk/googleplay/release -maxdepth 1 -type f -name 'siyuan-*.apk' -print -quit)
-          appdev_apk=$(find app/build/outputs/apk/appdev/release -maxdepth 1 -type f -name 'siyuan-*.apk' -print -quit)
           aapt=$(find "${ANDROID_HOME}/build-tools" -type f -name aapt -print | sort -V | tail -n 1)
 
-          test -n "${original_apk}" && test -n "${appdev_apk}" && test -n "${aapt}"
-          "${aapt}" dump badging "${original_apk}" | grep -Fq "package: name='org.b3log.siyuan'"
-          "${aapt}" dump badging "${appdev_apk}" | grep -Fq "package: name='com.appdev.siyuan'"
+          test -n "${aapt}"
 
           check_shortcut() {
             local apk="$1" expected_package="$2" shortcut_path shortcut_dump
+            test -n "$apk"
+            "${aapt}" dump badging "$apk" | grep -Fq "package: name='${expected_package}'"
             shortcut_path=$("${aapt}" dump --values resources "${apk}" | awk '
               /^[[:space:]]*resource .*:xml\/shortcuts:/ {
                 getline
@@ -176,36 +196,68 @@ jobs:
             echo "Verified shortcut: ${expected_package} -> org.b3log.siyuan.ShortcutActivity"
           }
 
-          check_shortcut "${original_apk}" org.b3log.siyuan
-          check_shortcut "${appdev_apk}" com.appdev.siyuan
+          if [[ "$TEST_VARIANT" != qingyu ]]; then
+            original_apk=$(find app/build/outputs/apk/googleplay/release -maxdepth 1 -type f -name 'siyuan-*.apk' -print -quit)
+            check_shortcut "${original_apk}" org.b3log.siyuan
+          fi
+          if [[ "$TEST_VARIANT" != telemetry ]]; then
+            appdev_apk=$(find app/build/outputs/apk/appdev/release -maxdepth 1 -type f -name 'siyuan-*.apk' -print -quit)
+            check_shortcut "${appdev_apk}" com.appdev.siyuan
+          fi
+
+      - name: Upload QingYu AppDev test APK
+        if: inputs.test_variant == 'qingyu'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingyu-android-arm64-appdev-${{ inputs.version }}-test
+          path: ${{ github.workspace }}/siyuan-note/siyuan-android/app/build/outputs/apk/appdev/release/siyuan-*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+
+      - name: Upload Android telemetry test APK
+        if: inputs.test_variant == 'telemetry'
+        uses: actions/upload-artifact@v4
+        with:
+          name: siyuan-${{ inputs.version }}-android-arm64-telemetry
+          path: ${{ github.workspace }}/siyuan-note/siyuan-android/app/build/outputs/apk/googleplay/release/siyuan-*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
       - uses: joutvhu/get-release@v1
+        if: inputs.test_variant == ''
         id: get_current_release
         with:
-          tag_name: ${{ github.event.inputs.version }}
+          tag_name: ${{ inputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: List generated APK files
+        if: inputs.test_variant == ''
         run: |
           ls -la ${{ github.workspace }}/siyuan-note/siyuan-android/app/build/outputs/apk/googleplay/release/
           ls -la ${{ github.workspace }}/siyuan-note/siyuan-android/app/build/outputs/apk/appdev/release/
       - name: Upload original Android
+        if: inputs.test_variant == ''
         uses: shogo82148/actions-upload-release-asset@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.get_current_release.outputs.upload_url }}
-          asset_name: siyuan-unlock-${{ github.event.inputs.version }}-android-arm64.apk
+          asset_name: siyuan-unlock-${{ inputs.version }}-android-arm64.apk
           asset_path: ${{ github.workspace }}/siyuan-note/siyuan-android/app/build/outputs/apk/googleplay/release/siyuan-*.apk
           asset_content_type: application/octet-stream
           overwrite: true
       - name: Upload AppDev Android
+        if: inputs.test_variant == ''
         uses: shogo82148/actions-upload-release-asset@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           upload_url: ${{ steps.get_current_release.outputs.upload_url }}
-          asset_name: siyuan-unlock-${{ github.event.inputs.version }}-android-arm64-appdev.apk
+          asset_name: siyuan-unlock-${{ inputs.version }}-android-arm64-appdev.apk
           asset_path: ${{ github.workspace }}/siyuan-note/siyuan-android/app/build/outputs/apk/appdev/release/siyuan-*.apk
           asset_content_type: application/octet-stream
           overwrite: true

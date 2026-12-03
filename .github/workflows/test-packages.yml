@@ -1,0 +1,168 @@
+name: Build test packages
+run-name: ${{ inputs.suite }} test packages (${{ inputs.version }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "QingYu Android AppDev and macOS ARM64, or Android telemetry"
+        type: choice
+        options: [qingyu, telemetry]
+        required: true
+      version:
+        description: "SiYuan version/tag"
+        type: string
+        required: true
+      packageManager:
+        description: "pnpm@x.x.x"
+        type: string
+        required: true
+      publish_qingyu:
+        description: "Attach the verified QingYu test packages to the existing Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    uses: ./.github/workflows/release-android.yml
+    with:
+      version: ${{ inputs.version }}
+      packageManager: ${{ inputs.packageManager }}
+      test_variant: ${{ inputs.suite }}
+    secrets: inherit
+
+  macos:
+    if: inputs.suite == 'qingyu'
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      version: ${{ inputs.version }}
+      packageManager: ${{ inputs.packageManager }}
+      qingyu_test: true
+    secrets: inherit
+
+  verify_qingyu:
+    needs: [android, macos]
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qingyu-android-arm64-appdev-${{ inputs.version }}-test
+          path: ${{ runner.temp }}/android
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: qingyu-macos-arm64-${{ inputs.version }}-test
+          path: ${{ runner.temp }}/macos
+
+      - name: Verify APK and sign and verify the macOS test app
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          shopt -s nullglob
+          apks=("$RUNNER_TEMP/android/"*.apk)
+          dmgs=("$RUNNER_TEMP/macos/"*.dmg)
+          test "${#apks[@]}" -eq 1
+          test "${#dmgs[@]}" -eq 1
+          mkdir "$RUNNER_TEMP/dmg-mount" "$RUNNER_TEMP/verified"
+          hdiutil verify "${dmgs[0]}"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/dmg-mount" "${dmgs[0]}"
+          trap 'hdiutil detach "$RUNNER_TEMP/dmg-mount"' EXIT
+          apps=("$RUNNER_TEMP/dmg-mount/"*.app)
+          test "${#apps[@]}" -eq 1
+          staging="$RUNNER_TEMP/macos-test"
+          mkdir "$staging"
+          app="$staging/SiYuan.app"
+          ditto "${apps[0]}" "$app"
+          find "$app/Contents/Frameworks" "$app/Contents/PlugIns" -depth -type d \( -name '*.app' -o -name '*.appex' -o -name '*.framework' -o -name '*.xpc' \) -print0 |
+            while IFS= read -r -d '' component; do
+              if ! codesign --verify --strict "$component"; then
+                codesign --force --sign - "$component"
+              fi
+            done
+          codesign --force --sign - "$app/Contents/MacOS/SiYuanQuickLookFonts"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${VERSION#v}"
+          file "$app/Contents/Resources/kernel/SiYuan-Kernel" | grep -F arm64
+          python3 - "${apks[0]}" "$app" <<'PY'
+          import io
+          from pathlib import Path
+          import sys
+          import zipfile
+
+          def verify_renderer(names, read, target):
+              scripts = [name for name in names if f"stage/build/{target}/" in name and name.endswith(".js")]
+              for marker in (b"data-switch-to-qingyu", b"/api/sync/loginQingYu"):
+                  assert any(marker in read(name) for name in scripts), (target, marker)
+
+          apk, app = map(Path, sys.argv[1:])
+          with zipfile.ZipFile(apk) as archive:
+              assert "lib/arm64-v8a/libgojni.so" in archive.namelist()
+              with zipfile.ZipFile(io.BytesIO(archive.read("assets/app.zip"))) as renderer:
+                  verify_renderer(renderer.namelist(), renderer.read, "mobile")
+          resources = app / "Contents/Resources"
+          assert (resources / "stage/ocr/runtime/darwin-arm64/libonnxruntime.dylib").is_file()
+          assert list((resources / "stage/ocr/models").glob("*/det/inference.onnx"))
+          verify_renderer(
+              (str(path.relative_to(resources)) for path in (resources / "stage/build/app").glob("*.js")),
+              lambda name: (resources / name).read_bytes(),
+              "app",
+          )
+          print("Verified QingYu in both packages, Android ARM64 kernel, and macOS OCR runtime.")
+          PY
+          cp "${apks[0]}" "$RUNNER_TEMP/verified/siyuan-unlock-$VERSION-qingyu-test-android-arm64-appdev.apk"
+          ln -s /Applications "$staging/Applications"
+          dmg="$RUNNER_TEMP/verified/siyuan-unlock-$VERSION-qingyu-test-mac-arm64.dmg"
+          hdiutil create -volname 'SiYuan' -srcfolder "$staging" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qingyu-verified-${{ inputs.version }}-test
+          path: ${{ runner.temp }}/verified/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+
+  publish_qingyu:
+    if: inputs.publish_qingyu
+    needs: verify_qingyu
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qingyu-verified-${{ inputs.version }}-test
+          path: ${{ runner.temp }}/verified
+
+      - name: Attach the two test packages and verify SHA-256
+        shell: bash
+        env:
+          OFFICIAL_BUILD_MARKER: ${{ secrets.SIYUAN_UNLOCK_OFFICIAL_BUILD }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = appdev/siyuan-unlock
+          test -n "$OFFICIAL_BUILD_MARKER"
+          for asset in "$RUNNER_TEMP/verified/"*; do
+            name=$(basename "$asset")
+            hash=$(sha256sum "$asset" | awk '{print $1}')
+            args=("repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" --jq ".assets[] | select(.name==\"$name\") | .digest")
+            stored=$(gh api "${args[@]}")
+            if [[ -z "$stored" ]]; then
+              gh release upload "$VERSION" "$asset" --repo "$GITHUB_REPOSITORY"
+              stored=$(gh api "${args[@]}")
+            fi
+            test "$stored" = "sha256:$hash"
+            printf 'Verified %s (%s)\n' "$name" "$stored"
+          done

@@ -8,6 +8,17 @@ on:
       packageManager:
         description: "pnpm@x.x.x"
         required: true
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      packageManager:
+        required: true
+        type: string
+      qingyu_test:
+        required: true
+        type: boolean
 
 jobs:
   build:
@@ -15,8 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        qingyu_test: ${{ fromJSON(inputs.qingyu_test && '[true]' || '[false]') }}
         config:
-          - os: ubuntu-22.04
+          - &linux_tar
+            os: ubuntu-22.04
             kernel_path: "../app/kernel-linux/SiYuan-Kernel"
             build_mode: "-buildmode=pie"
             build_args: "-s -w -extldflags -static-pie -X github.com/siyuan-note/siyuan/kernel/util.Mode=prod"
@@ -26,7 +39,8 @@ jobs:
             cc_path: "x86_64-linux-musl-cross/bin/x86_64-linux-musl-gcc"
             suffix: "linux.tar.gz"
             deb_suffix: "linux.deb"
-          - os: ubuntu-22.04
+          - &linux_appimage
+            os: ubuntu-22.04
             name: ubuntu build linux.AppImage
             kernel_path: "../app/kernel-linux/SiYuan-Kernel"
             build_mode: "-buildmode=pie"
@@ -37,7 +51,8 @@ jobs:
             cc_path: "x86_64-linux-musl-cross/bin/x86_64-linux-musl-gcc"
             suffix: "linux.AppImage"
             deb_suffix: ""
-          - os: ubuntu-22.04
+          - &linux_arm64
+            os: ubuntu-22.04
             kernel_path: "../app/kernel-linux-arm64/SiYuan-Kernel"
             build_mode: "-buildmode=pie"
             build_args: "-s -w -extldflags -static-pie -X github.com/siyuan-note/siyuan/kernel/util.Mode=prod"
@@ -47,7 +62,8 @@ jobs:
             cc_path: "aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc"
             suffix: "linux-arm64.tar.gz"
             deb_suffix: "linux-arm64.deb"
-          - os: macos-latest
+          - &macos_intel
+            os: macos-latest
             kernel_path: "../app/kernel-darwin/SiYuan-Kernel"
             build_mode: ""
             build_args: "-s -w -X github.com/siyuan-note/siyuan/kernel/util.Mode=prod"
@@ -65,7 +81,8 @@ jobs:
             goarch: "arm64"
             suffix: "mac-arm64.dmg"
             deb_suffix: ""
-          - os: windows-latest
+          - &windows
+            os: windows-latest
             kernel_path: "../app/kernel/SiYuan-Kernel.exe"
             build_mode: ""
             build_args: "-s -w -H=windowsgui -X github.com/siyuan-note/siyuan/kernel/util.Mode=prod"
@@ -76,6 +93,17 @@ jobs:
             goarch: "amd64"
             suffix: "win.exe"
             deb_suffix: ""
+        exclude:
+          - qingyu_test: true
+            config: *linux_tar
+          - qingyu_test: true
+            config: *linux_appimage
+          - qingyu_test: true
+            config: *linux_arm64
+          - qingyu_test: true
+            config: *macos_intel
+          - qingyu_test: true
+            config: *windows
 
     steps:
       - name: Verify official repository
@@ -94,6 +122,8 @@ jobs:
 
       - name: clone origin and apply patches
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
 
@@ -105,7 +135,7 @@ jobs:
           mkdir -p "${workspace}/go"
           cd "${workspace}/siyuan-note/"
 
-          git clone --branch "${{ github.event.inputs.version }}" --depth=1 https://github.com/siyuan-note/siyuan.git
+          git clone --branch "$VERSION" --depth=1 https://github.com/siyuan-note/siyuan.git
           cd siyuan
 
           git apply "${workspace}/siyuan-note/patches/siyuan/disable-update.patch"
@@ -121,7 +151,7 @@ jobs:
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ github.event.inputs.version }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           # Honor recovery entries from the selected upstream release.
@@ -207,7 +237,9 @@ jobs:
           node-version: 24
 
       - name: Install Node pnpm
-        run: npm install -g ${{ github.event.inputs.packageManager }}
+        env:
+          PACKAGE_MANAGER: ${{ inputs.packageManager }}
+        run: npm install -g -- "$PACKAGE_MANAGER"
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan/app
 
       - name: Apply QingYu v2 storage
@@ -290,29 +322,42 @@ jobs:
         run: pnpm run ${{ matrix.config.electron_args }}
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan/app
 
+      - name: Upload macOS ARM64 test DMG
+        if: inputs.qingyu_test
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingyu-macos-arm64-${{ inputs.version }}-test
+          path: ${{ github.workspace }}/siyuan-note/siyuan/app/build/siyuan-*-mac-arm64.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+
       - uses: joutvhu/get-release@v1
+        if: '!inputs.qingyu_test'
         id: get_current_release
         with:
-          tag_name: ${{ github.event.inputs.version }}
+          tag_name: ${{ inputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Electron App
+        if: '!inputs.qingyu_test'
         uses: ncipollo/release-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           artifacts: ${{ github.workspace }}/siyuan-note/siyuan/app/build/siyuan-*-${{ matrix.config.suffix }}
-          name: siyuan-unlock-${{ github.event.inputs.version }}-${{ matrix.config.suffix }}
+          name: siyuan-unlock-${{ inputs.version }}-${{ matrix.config.suffix }}
           allowUpdates: true
           omitBody: true
           omitName: true
-          tag: ${{ github.event.inputs.version }}
+          tag: ${{ inputs.version }}
           replacesArtifacts: true
 
       - name: Upload .deb packages
-        if: ${{ matrix.config.deb_suffix != '' }}
+        if: ${{ !inputs.qingyu_test && matrix.config.deb_suffix != '' }}
         uses: ncipollo/release-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -322,5 +367,5 @@ jobs:
           allowUpdates: true
           omitBody: true
           omitName: true
-          tag: ${{ github.event.inputs.version }}
+          tag: ${{ inputs.version }}
           replacesArtifacts: true
