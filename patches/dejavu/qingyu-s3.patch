@@ -241,3 +241,26 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  }
  
  func (s3 *S3) isErrNotFound(err error) bool {
+diff --git a/sync_manual.go b/sync_manual.go
+--- a/sync_manual.go
++++ b/sync_manual.go
+@@ -40,12 +40,14 @@ func (repo *Repo) SyncDownload(context map[string]interface{}) (mergeResult *MergeResult, trafficStat *TrafficStat, err error) {
+ 		return
+ 	}
+ 
+-	// 锁定云端，防止其他设备并发上传数据
+-	err = repo.tryLockCloud(repo.DeviceID, context)
+-	if nil != err {
+-		return
++	// Read-only providers can download committed snapshots without writing a lock.
++	if readonly, ok := repo.cloud.(interface{ ReadOnly() bool }); !ok || !readonly.ReadOnly() {
++		err = repo.tryLockCloud(repo.DeviceID, context)
++		if nil != err {
++			return
++		}
++		defer repo.unlockCloud(context)
+ 	}
+-	defer repo.unlockCloud(context)
+ 
+ 	mergeResult = &MergeResult{Time: time.Now()}
+ 	trafficStat = &TrafficStat{m: &sync.Mutex{}}

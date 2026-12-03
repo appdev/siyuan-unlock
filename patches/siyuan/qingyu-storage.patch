@@ -2084,10 +2084,10 @@ index 0000000..adc21dc
 +func (s *Store) String() string { return fmt.Sprintf("QingYu v%d", s.config.ProtocolVersion) }
 diff --git a/kernel/qingyustorage/cloud_test.go b/kernel/qingyustorage/cloud_test.go
 new file mode 100644
-index 0000000..8881f38
+index 0000000..6ad3102
 --- /dev/null
 +++ b/kernel/qingyustorage/cloud_test.go
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,352 @@
 +// SPDX-License-Identifier: AGPL-3.0-or-later
 +
 +package qingyustorage
@@ -2127,6 +2127,7 @@ index 0000000..8881f38
 +	var configRequests, rejectedRequests, deletes, reads, configVersion int
 +	configVersion = 1
 +	rejectFirst := true
++	canUpload := true
 +	deadline := time.Now().Add(time.Hour).Unix()
 +	reply := func(w http.ResponseWriter, data any) {
 +		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "code": "ok", "data": data})
@@ -2146,7 +2147,7 @@ index 0000000..8881f38
 +			case "me":
 +				reply(w, map[string]string{"id": "id", "email": "client@example.test"})
 +			case "subscription":
-+				reply(w, map[string]any{"active": true, "quotaBytes": 1 << 30})
++				reply(w, map[string]any{"active": canUpload, "quotaBytes": 1 << 30})
 +			case "storage-config":
 +				configRequests++
 +				var body map[string]string
@@ -2299,21 +2300,32 @@ index 0000000..8881f38
 +	if _, err := first.SyncUpload(map[string]any{}); err != nil {
 +		t.Fatal(err)
 +	}
-+	second, secondStore := newRepo("second")
-+	defer secondStore.client.Logout(ctx)
-+	if err := os.WriteFile(filepath.Join(second.DataPath, "seed.txt"), []byte("seed"), 0600); err != nil {
-+		t.Fatal(err)
++	checkDownload := func(device string, readOnly bool) {
++		t.Helper()
++		repo, store := newRepo(device)
++		defer store.client.Logout(ctx)
++		if store.ReadOnly() != readOnly {
++			t.Fatalf("%s read-only = %v, want %v", device, store.ReadOnly(), readOnly)
++		}
++		if err := os.WriteFile(filepath.Join(repo.DataPath, "seed.txt"), []byte("seed"), 0600); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := repo.Index(device, true, nil); err != nil {
++			t.Fatal(err)
++		}
++		if _, _, err := repo.SyncDownload(map[string]any{}); err != nil {
++			t.Fatalf("%s download: %v", device, err)
++		}
++		got, err := os.ReadFile(filepath.Join(repo.DataPath, "note.txt"))
++		if err != nil || string(got) != note {
++			t.Fatalf("%s note round trip: %q, %v", device, got, err)
++		}
 +	}
-+	if _, err := second.Index("second", true, nil); err != nil {
-+		t.Fatal(err)
-+	}
-+	if _, _, err := second.SyncDownload(map[string]any{}); err != nil {
-+		t.Fatal(err)
-+	}
-+	got, err := os.ReadFile(filepath.Join(second.DataPath, "note.txt"))
-+	if err != nil || string(got) != note {
-+		t.Fatalf("note round trip: %q, %v", got, err)
-+	}
++	checkDownload("second", false)
++	mu.Lock()
++	canUpload = false
++	mu.Unlock()
++	checkDownload("read-only", true)
 +	mu.Lock()
 +	if deletes == 0 || configRequests < 3 || rejectedRequests != 1 || reads == 0 {
 +		t.Errorf("expected deletion, STS refresh and reads; got %d, %d, %d, %d", deletes, configRequests, rejectedRequests, reads)
