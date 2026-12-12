@@ -237,6 +237,7 @@ jobs:
           node-version: 24
 
       - name: Install Node pnpm
+        shell: bash
         env:
           PACKAGE_MANAGER: ${{ inputs.packageManager }}
         run: npm install -g -- "$PACKAGE_MANAGER"

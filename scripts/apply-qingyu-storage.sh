@@ -18,4 +18,8 @@ mkdir qingyu-dejavu
 cp -R "$module_dir/." qingyu-dejavu/
 chmod -R u+w qingyu-dejavu
 git -C "$upstream" apply --directory=kernel/qingyu-dejavu "$repo/patches/dejavu/qingyu-s3.patch"
+if [[ -f "$upstream/kernel/qingyu-dejavu/sync_cloud_publish.go" &&
+      -f "$upstream/kernel/qingyu-dejavu/cloud/s3_conditional.go" ]]; then
+  git -C "$upstream" apply "$repo/patches/dejavu/qingyu-conditional-s3.patch"
+fi
 go mod edit -replace "$module=./qingyu-dejavu"
