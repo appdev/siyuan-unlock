@@ -1,0 +1,187 @@
+diff --git a/kernel/qingyu-dejavu/cloud/s3_conditional.go b/kernel/qingyu-dejavu/cloud/s3_conditional.go
+index 1039147..2bbe715 100644
+--- a/kernel/qingyu-dejavu/cloud/s3_conditional.go
++++ b/kernel/qingyu-dejavu/cloud/s3_conditional.go
+@@ -29,7 +29,7 @@ func (s3 *S3) UploadBytesIfUnchanged(filePath string, data []byte, etag string,
+ 	ctx, cancel := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
+ 	defer cancel()
+ 	input := &as3.PutObjectInput{
+-		Bucket: aws.String(s3.Conf.S3.Bucket), Key: aws.String(path.Join("repo", filePath)),
++		Bucket: aws.String(s3.Conf.S3.Bucket), Key: aws.String(path.Join(s3.prefix, filePath)),
+ 		CacheControl: aws.String("no-cache"), Body: bytes.NewReader(data),
+ 	}
+ 	if exists {
+@@ -76,8 +76,9 @@ func (s3 *S3) UploadBytesIfUnchanged(filePath string, data []byte, etag string,
+ func (s3 *S3) DownloadObjectIfChanged(filePath, etag string) (data []byte, currentETag string, notModified bool, err error) {
+ 	ctx, cancel := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
+ 	defer cancel()
++	key := path.Join(s3.prefix, filePath)
+ 	input := &as3.GetObjectInput{
+-		Bucket: aws.String(s3.Conf.S3.Bucket), Key: aws.String(path.Join("repo", filePath)),
++		Bucket: aws.String(s3.Conf.S3.Bucket), Key: aws.String(key),
+ 		ResponseCacheControl: aws.String("no-cache"),
+ 	}
+ 	if etag != "" {
+@@ -91,7 +92,7 @@ func (s3 *S3) DownloadObjectIfChanged(filePath, etag string) (data []byte, curre
+ 			case http.StatusNotModified:
+ 				return nil, etag, true, nil
+ 			case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+-				return nil, "", false, s3.snapshotDownloadError(err)
++				return nil, "", false, s3.snapshotDownloadError(ctx, key, err)
+ 			}
+ 		}
+ 		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+@@ -100,15 +101,15 @@ func (s3 *S3) DownloadObjectIfChanged(filePath, etag string) (data []byte, curre
+ 		}
+ 	}
+ 	if err != nil {
+-		return nil, "", false, s3.snapshotDownloadError(err)
++		return nil, "", false, s3.snapshotDownloadError(ctx, key, err)
+ 	}
+ 	defer response.Body.Close()
+ 	data, err = io.ReadAll(response.Body)
+ 	return data, aws.ToString(response.ETag), false, err
+ }
+
+-func (s3 *S3) snapshotDownloadError(err error) error {
+-	if s3.isErrNotFound(err) {
++func (s3 *S3) snapshotDownloadError(ctx context.Context, key string, err error) error {
++	if s3.objectMissing(ctx, key, err) {
+ 		return ErrCloudObjectNotFound
+ 	}
+ 	return err
+diff --git a/kernel/qingyu-dejavu/sync_cloud_publish.go b/kernel/qingyu-dejavu/sync_cloud_publish.go
+index be49c88..7808ebc 100644
+--- a/kernel/qingyu-dejavu/sync_cloud_publish.go
++++ b/kernel/qingyu-dejavu/sync_cloud_publish.go
+@@ -28,8 +28,9 @@ type cloudSyncSequence struct {
+ }
+
+ type cloudSyncBase struct {
+-	ref      cloudSyncRef
+-	sequence cloudSyncSequence
++	ref              cloudSyncRef
++	sequence         cloudSyncSequence
++	readOnlyDownload bool
+ }
+
+ type conditionalCloudRef interface {
+@@ -84,10 +85,16 @@ func (repo *Repo) checkCloudSyncBase(base cloudSyncBase, context map[string]inte
+ 			stage, ref.exists != base.ref.exists, ref.id != base.ref.id, ref.etag != base.ref.etag)
+ 		return ErrCloudSyncChanged
+ 	}
++	if base.readOnlyDownload {
++		return repo.checkoutCanceled()
++	}
+ 	return repo.checkCloudLease(stage)
+ }
+
+ func (repo *Repo) publishCloudSyncRef(base cloudSyncBase, id string, localRef bool, context map[string]interface{}) (int64, error) {
++	if base.readOnlyDownload {
++		return 0, ErrCloudSyncChanged
++	}
+ 	eventbus.Publish(eventbus.EvtCloudBeforeUploadRef, context, cloudLatestRef)
+ 	if err := repo.checkCloudSyncBase(base, context, "before-publish"); err != nil {
+ 		return 0, err
+diff --git a/kernel/qingyu-dejavu/sync_manual.go b/kernel/qingyu-dejavu/sync_manual.go
+index dccae98..8935eb2 100644
+--- a/kernel/qingyu-dejavu/sync_manual.go
++++ b/kernel/qingyu-dejavu/sync_manual.go
+@@ -40,7 +40,9 @@ func (repo *Repo) SyncDownload(context map[string]interface{}) (mergeResult *Mer
+ 	}
+
+ 	// Read-only providers can download committed snapshots without writing a lock.
+-	if readonly, ok := repo.cloud.(interface{ ReadOnly() bool }); !ok || !readonly.ReadOnly() {
++	provider, supportsReadOnly := repo.cloud.(interface{ ReadOnly() bool })
++	readOnly := supportsReadOnly && provider.ReadOnly()
++	if !readOnly {
+ 		err = repo.tryLockCloud(repo.DeviceID, context)
+ 		if nil != err {
+ 			return
+@@ -59,7 +61,7 @@ func (repo *Repo) SyncDownload(context map[string]interface{}) (mergeResult *Mer
+ 	}
+
+ 	// 从云端获取最新索引
+-	var base cloudSyncBase
++	base := cloudSyncBase{readOnlyDownload: readOnly}
+ 	length, cloudLatest, err := repo.downloadCloudLatest0(context, cloudIndexFresh, &base)
+ 	if err != nil {
+ 		logging.LogErrorf("download cloud latest failed: %s", err)
+diff --git a/kernel/qingyustorage/cloud.go b/kernel/qingyustorage/cloud.go
+index adc21dc..6ecb96c 100644
+--- a/kernel/qingyustorage/cloud.go
++++ b/kernel/qingyustorage/cloud.go
+@@ -249,6 +249,28 @@ func (s *Store) UploadObject(relative string, overwrite bool) (int64, error) {
+ }
+
+ func (s *Store) UploadBytes(relative string, data []byte, overwrite bool) (int64, error) {
++	return s.uploadBytes(relative, data, overwrite, "", "")
++}
++
++func (s *Store) UploadBytesIfUnchanged(relative string, data []byte, etag string, exists bool) (int64, error) {
++	if relative == "lock-sync" {
++		return 0, ErrInvalid
++	}
++	if exists && etag == "" {
++		return 0, cloud.ErrCloudObjectChanged
++	}
++	ifNoneMatch := ""
++	if !exists {
++		etag, ifNoneMatch = "", "*"
++	}
++	size, err := s.uploadBytes(relative, data, true, etag, ifNoneMatch)
++	if errors.Is(err, Error("storage_conflict")) {
++		return 0, cloud.ErrCloudObjectChanged
++	}
++	return size, err
++}
++
++func (s *Store) uploadBytes(relative string, data []byte, overwrite bool, ifMatch, ifNoneMatch string) (int64, error) {
+ 	if !s.status.CanUpload {
+ 		return 0, ErrExpired
+ 	}
+@@ -260,7 +282,10 @@ func (s *Store) UploadBytes(relative string, data []byte, overwrite bool) (int64
+ 		return 0, err
+ 	}
+ 	digest := md5.Sum(data)
+-	object := uploadObject{Key: key, Size: len(data), MD5: base64.StdEncoding.EncodeToString(digest[:])}
++	object := uploadObject{
++		Key: key, Size: len(data), MD5: base64.StdEncoding.EncodeToString(digest[:]),
++		IfMatch: ifMatch, IfNoneMatch: ifNoneMatch,
++	}
+ 	if relative == "lock-sync" {
+ 		if err := s.lockCondition(&object, data); err != nil {
+ 			return 0, err
+diff --git a/kernel/qingyustorage/cloud_test.go b/kernel/qingyustorage/cloud_test.go
+index 6ad3102..e53a9e9 100644
+--- a/kernel/qingyustorage/cloud_test.go
++++ b/kernel/qingyustorage/cloud_test.go
+@@ -71,6 +71,11 @@ func TestQingYuDejaVuRoundTrip(t *testing.T) {
+ 					ReadOnly: true, UploadMode: "presigned", DeleteMode: "server", AccessKeyID: "id",
+ 					SecretAccessKey: "secret", SessionToken: "token", CredentialsExpireAt: time.Now().Add(15 * time.Minute)})
+ 			case "upload-authorize":
++				if !canUpload {
++					t.Error("read-only download requested a write grant")
++					http.Error(w, "", http.StatusForbidden)
++					return
++				}
+ 				var body struct {
+ 					ConfigVersion int64
+ 					Objects       []uploadObject
+@@ -210,6 +215,16 @@ func TestQingYuDejaVuRoundTrip(t *testing.T) {
+ 	if _, err := first.SyncUpload(map[string]any{}); err != nil {
+ 		t.Fatal(err)
+ 	}
++	latest, etag, _, err := firstStore.DownloadObjectIfChanged("refs/latest", "")
++	if err != nil || etag == "" {
++		t.Fatalf("read latest reference and version: %v", err)
++	}
++	if _, err = firstStore.UploadBytesIfUnchanged("refs/latest", []byte("stale"), testETag([]byte("stale")), true); !errors.Is(err, cloud.ErrCloudObjectChanged) {
++		t.Fatalf("expected stale reference write to conflict: %v", err)
++	}
++	if _, err = firstStore.UploadBytesIfUnchanged("refs/latest", latest, etag, true); err != nil {
++		t.Fatalf("publish latest reference with matching version: %v", err)
++	}
+ 	checkDownload := func(device string, readOnly bool) {
+ 		t.Helper()
+ 		repo, store := newRepo(device)
