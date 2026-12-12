@@ -295,17 +295,13 @@ diff --git a/app/src/types/api/index.d.ts b/app/src/types/api/index.d.ts
 index 00625d6..156e290 100644
 --- a/app/src/types/api/index.d.ts
 +++ b/app/src/types/api/index.d.ts
-@@ -1878,6 +1878,10 @@ export type PublishedBlockInfo = { "publishAccessRequired": true; "rootID": stri
- 
+@@ -2251,2 +2251,6 @@
  export type PutFileRequestInput = { "app"?: string; "file"?: Blob; "isDir"?: string; "modTime"?: string; "path"?: string; };
  
 +export type QingYuLoginRequestInput = { "password": string; "remember"?: boolean; "username": string; };
 +
 +export type QingYuStatus = { "canUpload": boolean; "enabled": boolean; "name": string; "quotaBytes": number; "remembered": boolean; "signedIn": boolean; "usedBytes": number; };
 +
- export type ReadDirectoryRequestInput = { "path": string; };
- 
- export type RecentDoc = { "closedAt"?: number; "icon"?: string; "openAt"?: number; "rootID": string; "title"?: string; "viewedAt"?: number; };
 @@ -8446,6 +8450,13 @@ export interface APIPOSTRoutes {
          /** 服务器路由要求；资源权限与笔记本租约仍由内核校验 */
          authorization?: readonly ["authenticated"];
@@ -445,7 +441,26 @@ diff --git a/kernel/apicontract/schema.json b/kernel/apicontract/schema.json
 index dc235a0..6883d0f 100644
 --- a/kernel/apicontract/schema.json
 +++ b/kernel/apicontract/schema.json
-@@ -40003,6 +40003,61 @@
+@@ -48602,22 +48602,77 @@
+     "PutFileRequestInput": {
+       "type": "object",
+       "properties": {
+         "app": {
+           "type": "string"
+         },
+         "file": {
+           "type": "string",
+           "format": "binary"
+         },
+         "isDir": {
+           "type": "string"
+         },
+         "modTime": {
+           "type": "string"
+         },
+         "path": {
+           "type": "string"
+         }
        },
        "additionalProperties": false
      },
@@ -504,9 +519,6 @@ index dc235a0..6883d0f 100644
 +      ],
 +      "additionalProperties": false
 +    },
-     "ReadDirectoryRequestInput": {
-       "type": "object",
-       "properties": {
 @@ -182990,6 +183045,86 @@
          ]
        }
