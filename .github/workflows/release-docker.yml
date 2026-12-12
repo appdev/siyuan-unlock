@@ -104,10 +104,18 @@ jobs:
           for patch in disable-update default-config mock-vip-user hide-account-entry; do
             git apply "$GITHUB_WORKSPACE/siyuan-note/patches/siyuan/$patch.patch"
           done
+          go_image=$(sed -n 's/^ARG GO_IMAGE=//p' Dockerfile)
+          go_image=${go_image:-golang:1.26-alpine@sha256:9ce231b28998b32e116927c61aa5c406183061d4f3f2d61b292c88e7f6bdf7ca}
+          [[ "$go_image" =~ ^golang:[0-9]+\.[0-9]+(\.[0-9]+)?-alpine([0-9.]+)?@sha256:[0-9a-f]{64}$ ]]
+          echo "go_image=$go_image" >> "$GITHUB_OUTPUT"
           cp "$GITHUB_WORKSPACE/docker-config/Dockerfile" Dockerfile
           cp "$GITHUB_WORKSPACE/docker-config/.dockerignore" .dockerignore
-          # v3.8.9 requires Go 1.26.10; keep the verified Docker configuration while refreshing its pinned Go image.
-          sed -i 's/sha256:3082400e369fa24d5fc60bca20edab3f6d604e0c5a690ec66b295eff4dd87ade/sha256:9ce231b28998b32e116927c61aa5c406183061d4f3f2d61b292c88e7f6bdf7ca/' Dockerfile
+          # The QingYu DejaVu replacement must be available during go mod download.
+          grep -Fxq 'ADD kernel/go.* .' Dockerfile
+          awk '{ print } $0 == "ADD kernel/go.* ." {
+            print "COPY kernel/qingyu-dejavu/go.mod kernel/qingyu-dejavu/go.sum ./qingyu-dejavu/"
+          }' Dockerfile > Dockerfile.qingyu
+          mv Dockerfile.qingyu Dockerfile
           echo "Source commit: $(git rev-parse HEAD); configuration commit: $DOCKER_CONFIGURATION_COMMIT"
           sha256sum Dockerfile .dockerignore
           git status --short
@@ -161,6 +169,7 @@ jobs:
         with:
           context: ${{ github.workspace }}/siyuan-note/siyuan
           platforms: ${{ matrix.platform }}
+          build-args: GO_IMAGE=${{ steps.source.outputs.go_image }}
           outputs: type=image,name=${{ secrets.DOCKER_HUB_USER }}/siyuan-unlock,push-by-digest=true,name-canonical=true,push=true
           provenance: mode=min
           # Pin caches from the same verified official run; mutable cache tags drift.
