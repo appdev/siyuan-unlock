@@ -221,7 +221,7 @@ jobs:
       - run: go version
 
       - name: Set up goversioninfo
-        run: go get github.com/josephspurrier/goversioninfo/cmd/goversioninfo && go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo
+        run: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0
         if: contains( matrix.config.goos, 'windows')
         working-directory: ${{ github.workspace }}/siyuan-note/siyuan/kernel
         env:
