@@ -121,7 +121,7 @@ index 0000000..99f1ebe
 +    void run(loadQingYuAccount);
 +};
 diff --git a/app/src/config/tabs/syncRuntime.ts b/app/src/config/tabs/syncRuntime.ts
-index 2bedc5c..6849837 100644
+index 85920b8..60b9ccb 100644
 --- a/app/src/config/tabs/syncRuntime.ts
 +++ b/app/src/config/tabs/syncRuntime.ts
 @@ -5,6 +5,7 @@ import {escapeHtml} from "../../util/escape";
@@ -150,9 +150,9 @@ index 2bedc5c..6849837 100644
 -        const confirmed = await new Promise<boolean>((resolve) => {
 +        const confirmed = skipConfirmation || await new Promise<boolean>((resolve) => {
              confirmDialog({
+                 titleIcon: "iconCloud",
                  title: window.siyuan.languages.syncProvider,
-                 text: window.siyuan.languages.syncProviderChangeConfirm,
-@@ -53,6 +54,10 @@ const setSyncProvider = async (provider: Config.ISync["provider"]) => {
+@@ -54,6 +55,10 @@ const setSyncProvider = async (provider: Config.ISync["provider"]) => {
          progressLoading({code: 1, msg: window.siyuan.languages._kernel[398]});
          const response = await fetchSyncPost("/api/sync/setSyncProvider", {provider, completeAssets: true});
          if (response.code === 0) {
@@ -163,7 +163,7 @@ index 2bedc5c..6849837 100644
              window.siyuan.config.sync.provider = provider;
              if (syncTabElement) {
                  refreshSyncCloudSpaceGroup(syncTabElement);
-@@ -70,6 +75,8 @@ const setSyncProvider = async (provider: Config.ISync["provider"]) => {
+@@ -71,6 +76,8 @@ const setSyncProvider = async (provider: Config.ISync["provider"]) => {
      }
  };
  
@@ -832,10 +832,10 @@ index 7aa3c54..b19102b 100644
  	gopkg.in/yaml.v3 v3.0.1 // indirect
  )
 diff --git a/kernel/go.sum b/kernel/go.sum
-index eb3c08f..17b0302 100644
+index 2b3de13..f14a477 100644
 --- a/kernel/go.sum
 +++ b/kernel/go.sum
-@@ -124,6 +124,8 @@ github.com/common-nighthawk/go-figure v0.0.0-20210622060536-734e95fb86be/go.mod
+@@ -118,6 +118,8 @@ github.com/common-nighthawk/go-figure v0.0.0-20210622060536-734e95fb86be/go.mod
  github.com/coreos/go-oidc/v3 v3.20.0 h1:EtE0WIBHk03N+DqGkY4+UONzzZHk7amKt6IyNd7OsZE=
  github.com/coreos/go-oidc/v3 v3.20.0/go.mod h1:DYCf24+ncYi+XkIH97GY1+dqoRlbaSI26KVTCI9SrY4=
  github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
@@ -844,16 +844,16 @@ index eb3c08f..17b0302 100644
  github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
  github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
  github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-@@ -220,6 +222,8 @@ github.com/goccy/go-json v0.10.6 h1:p8HrPJzOakx/mn/bQtjgNjdTcN+/S6FcG2CTtQOrHVU=
- github.com/goccy/go-json v0.10.6/go.mod h1:oq7eo15ShAhp70Anwd5lgX2pLfOS3QCiwU/PULtXL6M=
+@@ -214,6 +216,8 @@ github.com/goccy/go-json v0.12.0 h1:pD+oWouAiz4yruwXIt/iT+lOMeyhr1aTtxzaMP/RgVI=
+ github.com/goccy/go-json v0.12.0/go.mod h1:3NdmfEkZlB7YI5UFw/qdFKq8XN1aiWR0YyRPWZNQltY=
  github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
  github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
 +github.com/godbus/dbus/v5 v5.2.2 h1:TUR3TgtSVDmjiXOgAAyaZbYmIeP3DPkld3jgKGV8mXQ=
 +github.com/godbus/dbus/v5 v5.2.2/go.mod h1:3AAv2+hPq5rdnr5txxxRwiGjPXamgoIHgz9FPBfOp3c=
  github.com/gofrs/flock v0.13.2 h1:9o62TArG4T0f8L46kSf8sLtNUGvJEfiCK9md7/ilko0=
  github.com/gofrs/flock v0.13.2/go.mod h1:OEjpF6MC2Plt1fLXTTgXwnZohWbs/Alxf2i1qTne/Vg=
- github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
-@@ -534,6 +538,8 @@ github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT0
+ github.com/golang-jwt/jwt/v5 v5.4.0 h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM=
+@@ -510,6 +514,8 @@ github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT0
  github.com/yuin/goldmark v1.4.13/go.mod h1:6yULJ656Px+3vBD8DxQVa3kxgyrAnzto9xy5taEt/CY=
  github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=
  github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=

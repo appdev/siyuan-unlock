@@ -1,7 +1,8 @@
 diff --git a/cloud/s3.go b/cloud/s3.go
+index f03f0c7..4b06f19 100644
 --- a/cloud/s3.go
 +++ b/cloud/s3.go
-@@ -54,10 +54,16 @@
+@@ -55,10 +55,16 @@ type S3 struct {
  	HTTPClient *http.Client
  	service    *as3.Client // 用于缓存 S3 客户端
  	mux        sync.Mutex  // 用于保护 service 字段的并发访问
@@ -19,7 +20,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  }
  
  func (s3 *S3) GetRepos() (repos []*Repo, size int64, err error) {
-@@ -90,7 +96,7 @@
+@@ -93,7 +99,7 @@ func (s3 *S3) UploadObject(filePath string, overwrite bool) (length int64, err e
  		return
  	}
  	defer file.Close()
@@ -28,7 +29,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	_, err = svc.PutObject(ctx, &as3.PutObjectInput{
  		Bucket:       aws.String(s3.Conf.S3.Bucket),
  		Key:          aws.String(key),
-@@ -111,7 +117,7 @@
+@@ -114,7 +120,7 @@ func (s3 *S3) UploadBytes(filePath string, data []byte, overwrite bool) (length
  	ctx, cancelFn := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
  	defer cancelFn()
  
@@ -37,7 +38,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	_, err = svc.PutObject(ctx, &as3.PutObjectInput{
  		Bucket:       aws.String(s3.Conf.S3.Bucket),
  		Key:          aws.String(key),
-@@ -130,7 +136,7 @@
+@@ -133,7 +139,7 @@ func (s3 *S3) DownloadObject(filePath string) (data []byte, err error) {
  	svc := s3.getService()
  	ctx, cancelFn := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
  	defer cancelFn()
@@ -46,7 +47,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	input := &as3.GetObjectInput{
  		Bucket:               aws.String(s3.Conf.S3.Bucket),
  		Key:                  aws.String(key),
-@@ -138,7 +144,7 @@
+@@ -141,7 +147,7 @@ func (s3 *S3) DownloadObject(filePath string) (data []byte, err error) {
  	}
  	resp, err := svc.GetObject(ctx, input)
  	if nil != err {
@@ -55,7 +56,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  			err = ErrCloudObjectNotFound
  		}
  		return
-@@ -154,7 +160,7 @@
+@@ -157,7 +163,7 @@ func (s3 *S3) DownloadObject(filePath string) (data []byte, err error) {
  }
  
  func (s3 *S3) RemoveObject(key string) (err error) {
@@ -64,16 +65,45 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	svc := s3.getService()
  	ctx, cancelFn := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
  	defer cancelFn()
-@@ -258,7 +264,7 @@
+@@ -252,13 +258,26 @@ func (s3 *S3) GetRefsFiles() (fileIDs []string, refs []*Ref, err error) {
+ }
  
- func (s3 *S3) GetChunks(checkChunkIDs []string) (chunkIDs []string, err error) {
- 	var keys []string
--	repoObjects := path.Join("repo", "objects")
-+	repoObjects := path.Join(s3.prefix, "objects")
- 	for _, chunk := range checkChunkIDs {
- 		key := path.Join(repoObjects, chunk[:2], chunk[2:])
- 		keys = append(keys, key)
-@@ -313,7 +319,7 @@
+ func (s3 *S3) GetChunks(checkChunkIDs []string) ([]string, error) {
++	if s3.options != nil {
++		keys, idsByKey := objectKeysByID(checkChunkIDs, path.Join(s3.prefix, "objects"))
++		found, err := s3.statObjectSizes(keys)
++		if err != nil {
++			return nil, err
++		}
++		return gulu.Str.RemoveDuplicatedElem(missingSizedObjects(checkChunkIDs, sizesByObjectID(found, idsByKey))), nil
++	}
+ 	sizes, _ := s3.GetSyncObjectSizes(checkChunkIDs)
+ 	return gulu.Str.RemoveDuplicatedElem(missingSizedObjects(checkChunkIDs, sizes)), nil
+ }
+ 
+ func (s3 *S3) GetSyncObjectSizes(ids []string) (map[string]int64, int) {
+-	const root = "repo/objects/"
++	root := path.Join(s3.prefix, "objects") + "/"
+ 	keys, idsByKey := objectKeysByID(ids, root)
++	if s3.options != nil {
++		// Scoped providers use the existing HEAD lookup instead of ListObjects v1.
++		found, _ := s3.statObjectSizes(keys)
++		return sizesByObjectID(found, idsByKey), len(keys)
++	}
+ 	found := make(map[string]int64)
+ 	requests := 0
+ 	const minimumRootListKeys = 16
+@@ -281,7 +300,8 @@ func (s3 *S3) GetSyncObjectSizes(ids []string) (map[string]int64, int) {
+ 		return s3.listObjectPage(prefix, 1000)
+ 	})
+ 	maps.Copy(found, listed)
+-	maps.Copy(found, s3.statObjectSizes(unchecked))
++	sizes, _ := s3.statObjectSizes(unchecked)
++	maps.Copy(found, sizes)
+ 	return sizesByObjectID(found, idsByKey), requests + lists + len(unchecked)
+ }
+ 
+@@ -314,7 +334,7 @@ func (s3 *S3) ListObjects(pathPrefix string) (ret map[string]*entity.ObjectInfo,
  	svc := s3.getService()
  
  	endWithSlash := strings.HasSuffix(pathPrefix, "/")
@@ -82,7 +112,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	if endWithSlash {
  		pathPrefix += "/"
  	}
-@@ -321,7 +327,7 @@
+@@ -322,7 +342,7 @@ func (s3 *S3) ListObjects(pathPrefix string) (ret map[string]*entity.ObjectInfo,
  	ctx, cancelFn := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
  	defer cancelFn()
  
@@ -91,7 +121,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  		Bucket:  &s3.Conf.S3.Bucket,
  		Prefix:  &pathPrefix,
  		MaxKeys: &limit,
-@@ -359,7 +365,7 @@
+@@ -362,7 +382,7 @@ func (s3 *S3) ListObjects(pathPrefix string) (ret map[string]*entity.ObjectInfo,
  }
  
  func (s3 *S3) repoIndex(id string) (ret *entity.Index, err error) {
@@ -100,7 +130,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	info, err := s3.statFile(indexPath)
  	if nil != err {
  		if s3.isErrNotFound(err) {
-@@ -391,9 +397,9 @@
+@@ -394,9 +414,9 @@ func (s3 *S3) listRepoRefs(refPrefix string) (ret []*Ref, err error) {
  	ctx, cancelFn := context.WithTimeout(s3.Context(), time.Duration(s3.S3.Timeout)*time.Second)
  	defer cancelFn()
  
@@ -112,7 +142,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  		Bucket:  &s3.Conf.S3.Bucket,
  		Prefix:  &prefix,
  		MaxKeys: &limit,
-@@ -408,7 +414,7 @@
+@@ -411,7 +431,7 @@ func (s3 *S3) listRepoRefs(refPrefix string) (ret []*Ref, err error) {
  			continue
  		}
  
@@ -121,7 +151,7 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  		data, getErr := s3.DownloadObject(filePath)
  		if nil != getErr {
  			err = getErr
-@@ -416,7 +422,7 @@
+@@ -419,7 +439,7 @@ func (s3 *S3) listRepoRefs(refPrefix string) (ret []*Ref, err error) {
  		}
  
  		id := string(data)
@@ -130,12 +160,10 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  		if nil != statErr {
  			err = statErr
  			return
-@@ -440,6 +446,37 @@
- 
- type listObjectsAPIClient interface {
+@@ -445,6 +465,37 @@ type listObjectsAPIClient interface {
  	ListObjects(context.Context, *as3.ListObjectsInput, ...func(*as3.Options)) (*as3.ListObjectsOutput, error)
-+}
-+
+ }
+ 
 +func (s3 *S3) listObjects(ctx context.Context, svc *as3.Client, input *as3.ListObjectsInput) (ret []as3Types.Object, err error) {
 +	if s3.options == nil {
 +		return listS3Objects(ctx, svc, input)
@@ -165,10 +193,12 @@ diff --git a/cloud/s3.go b/cloud/s3.go
 +		seen[token] = true
 +		pageInput.ContinuationToken = page.NextContinuationToken
 +	}
- }
- 
++}
++
  func listS3Objects(ctx context.Context, svc listObjectsAPIClient, input *as3.ListObjectsInput) (ret []as3Types.Object, err error) {
-@@ -516,6 +553,9 @@
+ 	ret = []as3Types.Object{}
+ 	marker := input.Marker
+@@ -519,6 +570,9 @@ func (s3 *S3) statFile(key string) (info *objectInfo, err error) {
  		Key:    &key,
  	})
  	if nil != err {
@@ -178,38 +208,42 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  		return
  	}
  
-@@ -554,19 +594,24 @@
- 		defer waitGroup.Done()
- 		key := arg.(string)
- 		info, statErr := s3.statFile(key)
-+		resultLock.Lock()
-+		defer resultLock.Unlock()
-+		if s3.options != nil && statErr != nil && !s3.isErrNotFound(statErr) {
-+			err = statErr
-+			return
-+		}
- 		if nil == info || nil != statErr {
--			resultLock.Lock()
- 			ret = append(ret, key)
--			resultLock.Unlock()
- 		}
- 	})
+@@ -560,10 +614,11 @@ func (s3 *S3) listObjectPage(prefix string, limit int32) (map[string]int64, bool
+ }
  
+ func (s3 *S3) getNotFound(keys []string) ([]string, error) {
+-	return missingSizedObjects(keys, s3.statObjectSizes(keys)), nil
++	found, err := s3.statObjectSizes(keys)
++	return missingSizedObjects(keys, found), err
+ }
+ 
+-func (s3 *S3) statObjectSizes(keys []string) map[string]int64 {
++func (s3 *S3) statObjectSizes(keys []string) (map[string]int64, error) {
+ 	found := make(map[string]int64)
+ 	var heads errgroup.Group
+ 	heads.SetLimit(s3.GetConcurrentReqs())
+@@ -571,6 +626,9 @@ func (s3 *S3) statObjectSizes(keys []string) map[string]int64 {
  	for _, key := range keys {
- 		waitGroup.Add(1)
--		err = p.Invoke(key)
--		if nil != err {
--			logging.LogErrorf("invoke failed: %s", err)
--			return
-+		if invokeErr := p.Invoke(key); invokeErr != nil {
-+			waitGroup.Done()
-+			waitGroup.Wait()
-+			p.Release()
-+			return nil, invokeErr
- 		}
+ 		heads.Go(func() error {
+ 			info, err := s3.statFile(key)
++			if s3.options != nil && err != nil && !s3.isErrNotFound(err) {
++				return err
++			}
+ 			if err == nil && info != nil && info.Size > 0 {
+ 				mu.Lock()
+ 				found[key] = info.Size
+@@ -579,8 +637,8 @@ func (s3 *S3) statObjectSizes(keys []string) map[string]int64 {
+ 			return nil
+ 		})
  	}
- 	waitGroup.Wait()
-@@ -611,6 +656,9 @@
+-	_ = heads.Wait()
+-	return found
++	err := heads.Wait()
++	return found, err
+ }
+ 
+ func (s3 *S3) getService() *as3.Client {
+@@ -620,6 +678,9 @@ func (s3 *S3) getService() *as3.Client {
  			// logging.LogDebugf("applied S3 compatibility fix for non-AWS endpoint: %s", s3.Conf.S3.Endpoint)
  		}
  		// --- END: S3 Compatibility Fix ---
@@ -219,12 +253,10 @@ diff --git a/cloud/s3.go b/cloud/s3.go
  	})
  	return s3.service
  }
-@@ -629,6 +677,21 @@
- 		}
- 	}
+@@ -640,6 +701,21 @@ func containsStr(str string, strs []string) bool {
  	return false
-+}
-+
+ }
+ 
 +func (s3 *S3) objectMissing(ctx context.Context, key string, err error) bool {
 +	if s3.isErrNotFound(err) {
 +		return true
@@ -238,13 +270,16 @@ diff --git a/cloud/s3.go b/cloud/s3.go
 +		Bucket: &s3.Conf.S3.Bucket, Prefix: &key, MaxKeys: aws.Int32(1),
 +	})
 +	return err == nil && !aws.ToBool(page.IsTruncated) && len(page.Contents) == 0
- }
- 
++}
++
  func (s3 *S3) isErrNotFound(err error) bool {
+ 	if nil == err {
+ 		return false
 diff --git a/sync_manual.go b/sync_manual.go
+index 8e11715..5bc9b6c 100644
 --- a/sync_manual.go
 +++ b/sync_manual.go
-@@ -40,12 +40,14 @@ func (repo *Repo) SyncDownload(context map[string]interface{}) (mergeResult *MergeResult, trafficStat *TrafficStat, err error) {
+@@ -38,12 +38,14 @@ func (repo *Repo) SyncDownload(context map[string]interface{}) (mergeResult *Mer
  		return
  	}
  
