@@ -1,23 +1,24 @@
 diff --git a/kernel/conf/appearance.go b/kernel/conf/appearance.go
-index ba9ece8..f9d9ee6 100644
+index 1f34e90..1388322 100644
 --- a/kernel/conf/appearance.go
 +++ b/kernel/conf/appearance.go
-@@ -90,8 +90,8 @@ func NewAppearanceForContainer(mobile bool) *Appearance {
+@@ -95,9 +95,9 @@ func NewAppearanceForContainer(mobile bool) *Appearance {
  		Icon:                  "litheness",
  		CodeBlockThemeLight:   "github",
  		CodeBlockThemeDark:    "base16/dracula",
 -		Lang:                  "en",
--		CloseButtonBehavior:   0,
 +		Lang:                  "zh_CN",
+ 		LangOS:                true,
+-		CloseButtonBehavior:   0,
 +		CloseButtonBehavior:   1,
  		HideToolbar:           true,
  		HideStatusBar:         false,
  		ShowFloatingStatusBar: false,
 diff --git a/kernel/conf/sync.go b/kernel/conf/sync.go
-index 79624ea..278bc07 100644
+index 31cbadb..f87a0bf 100644
 --- a/kernel/conf/sync.go
 +++ b/kernel/conf/sync.go
-@@ -28,8 +28,8 @@ func NewSync() *Sync {
+@@ -33,8 +33,8 @@ func NewSync() *Sync {
  		Enabled:             false,
  		Perception:          false,
  		Mode:                1,

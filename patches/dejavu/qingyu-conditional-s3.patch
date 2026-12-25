@@ -104,7 +104,7 @@ index dccae98..8935eb2 100644
  	// 从云端获取最新索引
 -	var base cloudSyncBase
 +	base := cloudSyncBase{readOnlyDownload: readOnly}
- 	length, cloudLatest, err := repo.downloadCloudLatest0(context, cloudIndexFresh, &base)
+ 	length, cloudLatest, err := repo.downloadSyncHead(latest, context, cloudIndexFresh, &base)
  	if err != nil {
  		logging.LogErrorf("download cloud latest failed: %s", err)
 diff --git a/kernel/qingyustorage/cloud.go b/kernel/qingyustorage/cloud.go
